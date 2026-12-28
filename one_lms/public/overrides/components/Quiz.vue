@@ -78,33 +78,47 @@
 				>
 					<div class="flex items-center space-x-2 text-ink-gray-9 font-semibold">
 						<CheckCircle
-							v-if="latestAttemptPassed"
+							v-if="hasPassed && !hasOpenEnded"
 							class="size-4 stroke-1.5 text-ink-green-2"
 						/>
 						<span>{{ __('You have already completed this quiz') }}</span>
 					</div>
-					<div class="mt-2 text-base leading-5 text-ink-gray-7">
-						{{
-							__(
-								'Your latest attempt ({0}): {1}% correct answers with a score of {2} out of {3}.'
-							).format(
-								latestAttempt.creation,
-								Math.ceil(latestAttempt.percentage),
-								latestAttempt.score,
-								latestAttempt.score_out_of
-							)
-						}}
-					</div>
+					<!-- An open ended paper scores 0 until the instructor grades it,
+					so a score or verdict here would tell the learner they failed. -->
 					<div
-						v-if="latestAttempt.passing_percentage"
+						v-if="hasOpenEnded"
 						class="mt-2 text-base leading-5 text-ink-gray-7"
 					>
 						{{
-							latestAttemptPassed
-								? __('You passed this quiz.')
-								: __('You have not reached the pass mark yet.')
+							__(
+								'You submitted this quiz {0}. The instructor will review and grade it.'
+							).format(latestAttempt.creation)
 						}}
 					</div>
+					<template v-else>
+						<div class="mt-2 text-base leading-5 text-ink-gray-7">
+							{{
+								__(
+									'Your latest attempt ({0}): {1}% correct answers with a score of {2} out of {3}.'
+								).format(
+									latestAttempt.creation,
+									Math.ceil(latestAttempt.percentage),
+									latestAttempt.score,
+									latestAttempt.score_out_of
+								)
+							}}
+						</div>
+						<div
+							v-if="quiz.data.passing_percentage"
+							class="mt-2 text-base leading-5 text-ink-gray-7"
+						>
+							{{
+								hasPassed
+									? __('You passed this quiz.')
+									: __('You have not reached the pass mark yet.')
+							}}
+						</div>
+					</template>
 				</div>
 				<!-- one_lms: the quiz is locked until every earlier lesson of the
 				course is complete. Shown before the learner answers anything -
@@ -536,12 +550,35 @@ const attempts = createResource({
 // the landing screen shows to a learner coming back to a finished quiz.
 const latestAttempt = computed(() => attempts.data?.[0] || null)
 
-const latestAttemptPassed = computed(() => {
-	const attempt = latestAttempt.value
-	if (!attempt) return false
-	if (!attempt.passing_percentage) return true
-	return attempt.percentage >= attempt.passing_percentage
+// Same rule as one_lms.quiz_gate: passed if ANY attempt reaches the quiz's
+// CURRENT pass mark. The pass mark stored on each submission is the one in
+// force when it was taken, and Training has since lowered some quizzes from
+// 100 to 80, so judging by it would call a recorded pass a fail.
+const hasPassed = computed(() => {
+	const passingPercentage = quiz.data?.passing_percentage
+	if (!attempts.data?.length) return false
+	if (!passingPercentage) return true
+	return attempts.data.some(
+		(attempt) => attempt.percentage >= passingPercentage
+	)
 })
+
+const hasOpenEnded = computed(() =>
+	(quiz.data?.questions || []).some((row) => row.type == 'Open Ended')
+)
+
+// Only ever ask for the signed-in learner's own attempts. If the user is not
+// loaded yet `member` would be undefined, the filter would be dropped, and
+// since LMS Student can read every submission the list would hold other
+// learners' attempts, shown here as if they were this learner's.
+const loadAttempts = () => {
+	if (quiz.data?.name && user.data?.name) attempts.reload()
+}
+
+watch(
+	() => user.data?.name,
+	() => loadAttempts()
+)
 
 // one_lms: read-only check of whether the course content gate holds this
 // learner out of the quiz. Backed by the same evaluator as the server-side
@@ -565,7 +602,7 @@ watch(
 			// an attempt limit. Upstream skipped this for unlimited quizzes, so
 			// the landing screen and the submission history never knew the
 			// learner had already finished (WI-006606).
-			attempts.reload()
+			loadAttempts()
 		}
 		if (quiz.data && quiz.data.max_attempts) {
 			resetQuiz()
@@ -722,7 +759,7 @@ const createSubmission = () => {
 		{
 			onSuccess(data) {
 				markLessonProgress()
-				if (quiz.data) attempts.reload()
+				loadAttempts()
 				if (quiz.data.duration) clearInterval(timerInterval)
 			},
 			onError(err) {
