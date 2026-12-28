@@ -226,6 +226,8 @@ override_whitelisted_methods = {
 	# regress all of it. Quiz gating lives in one_lms.quiz_gate instead.
 	# "lms.lms.doctype.course_lesson.course_lesson.save_progress": "one_lms.overrides.course_lesson.save_progress",
 	"lms.lms.doctype.lms_certificate.lms_certificate.create_certificate": "one_lms.overrides.lms_certificate.create_certificate",
+	# Scores each question once, even when the portal sent it twice (WI-006607).
+	"lms.lms.doctype.lms_quiz.lms_quiz.quiz_summary": "one_lms.overrides.lms_quiz.quiz_summary",
 	"lms.lms.utils.get_batch_students": "one_lms.overrides.batch.get_batch_students",
 	"lms.lms.doctype.lms_batch_enrollment.lms_batch_enrollment.send_confirmation_email": "one_lms.overrides.lms_batch_enrollment.send_confirmation_email",
 }
