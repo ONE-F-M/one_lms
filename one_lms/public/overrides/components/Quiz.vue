@@ -68,6 +68,44 @@
 				<div class="font-semibold text-lg text-ink-gray-9">
 					{{ quiz.data.title }}
 				</div>
+				<!-- one_lms: a learner who already submitted this quiz lands on
+				their result, not on a blank Start screen. Without this a refresh
+				after submitting looked like the quiz had restarted itself and
+				wiped the attempt (WI-006606). -->
+				<div
+					v-if="latestAttempt"
+					class="mt-4 max-w-lg mx-auto rounded-md border border-outline-gray-2 bg-surface-gray-1 p-4 text-left"
+				>
+					<div class="flex items-center space-x-2 text-ink-gray-9 font-semibold">
+						<CheckCircle
+							v-if="latestAttemptPassed"
+							class="size-4 stroke-1.5 text-ink-green-2"
+						/>
+						<span>{{ __('You have already completed this quiz') }}</span>
+					</div>
+					<div class="mt-2 text-base leading-5 text-ink-gray-7">
+						{{
+							__(
+								'Your latest attempt ({0}): {1}% correct answers with a score of {2} out of {3}.'
+							).format(
+								latestAttempt.creation,
+								Math.ceil(latestAttempt.percentage),
+								latestAttempt.score,
+								latestAttempt.score_out_of
+							)
+						}}
+					</div>
+					<div
+						v-if="latestAttempt.passing_percentage"
+						class="mt-2 text-base leading-5 text-ink-gray-7"
+					>
+						{{
+							latestAttemptPassed
+								? __('You passed this quiz.')
+								: __('You have not reached the pass mark yet.')
+						}}
+					</div>
+				</div>
 				<!-- one_lms: the quiz is locked until every earlier lesson of the
 				course is complete. Shown before the learner answers anything -
 				`quiz_summary` only creates the submission once the whole paper has
@@ -117,7 +155,10 @@
 						variant="solid"
 						@click="startQuiz"
 					>
-						<span>
+						<span v-if="latestAttempt">
+							{{ __('Retake Quiz') }}
+						</span>
+						<span v-else>
 							{{ inVideo ? __('Start the Quiz') : __('Start') }}
 						</span>
 					</Button>
@@ -491,6 +532,17 @@ const attempts = createResource({
 	},
 })
 
+// one_lms: attempts are ordered newest first, so the first row is the result
+// the landing screen shows to a learner coming back to a finished quiz.
+const latestAttempt = computed(() => attempts.data?.[0] || null)
+
+const latestAttemptPassed = computed(() => {
+	const attempt = latestAttempt.value
+	if (!attempt) return false
+	if (!attempt.passing_percentage) return true
+	return attempt.percentage >= attempt.passing_percentage
+})
+
 // one_lms: read-only check of whether the course content gate holds this
 // learner out of the quiz. Backed by the same evaluator as the server-side
 // enforcement, so the two can never disagree.
@@ -509,9 +561,13 @@ watch(
 		if (quiz.data) {
 			populateQuestions()
 			lockStatus.reload()
+			// one_lms: load past attempts for every quiz, not only those with
+			// an attempt limit. Upstream skipped this for unlimited quizzes, so
+			// the landing screen and the submission history never knew the
+			// learner had already finished (WI-006606).
+			attempts.reload()
 		}
 		if (quiz.data && quiz.data.max_attempts) {
-			attempts.reload()
 			resetQuiz()
 		}
 	}
@@ -666,7 +722,7 @@ const createSubmission = () => {
 		{
 			onSuccess(data) {
 				markLessonProgress()
-				if (quiz.data && quiz.data.max_attempts) attempts.reload()
+				if (quiz.data) attempts.reload()
 				if (quiz.data.duration) clearInterval(timerInterval)
 			},
 			onError(err) {
