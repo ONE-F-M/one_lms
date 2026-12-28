@@ -318,6 +318,7 @@
 								!showAnswers.length &&
 								questionDetails.data.type != 'Open Ended'
 							"
+							:loading="checking"
 							@click="checkAnswer()"
 						>
 							<span>
@@ -430,6 +431,8 @@ const selectedOptions = reactive([0, 0, 0, 0])
 const showAnswers = reactive([])
 let questions = reactive([])
 const possibleAnswer = ref(null)
+// one_lms: true while a check_answer call is in flight (WI-006607).
+const checking = ref(false)
 const timer = ref(0)
 let timerInterval = null
 
@@ -674,12 +677,18 @@ const getAnswers = () => {
 }
 
 const checkAnswer = () => {
+	// one_lms: ignore a second tap while the first check is still on its way.
+	// Each returning call stores the answer, so a double tap on a slow
+	// connection used to score the question twice (WI-006607).
+	if (checking.value) return
+
 	let answers = getAnswers()
 	if (!answers.length) {
 		toast.warning(__('Please select an option'))
 		return
 	}
 
+	checking.value = true
 	createResource({
 		url: 'lms.lms.doctype.lms_quiz.lms_quiz.check_answer',
 		params: {
@@ -688,7 +697,11 @@ const checkAnswer = () => {
 			answers: JSON.stringify(answers),
 		},
 		auto: true,
+		onError() {
+			checking.value = false
+		},
 		onSuccess(data) {
+			checking.value = false
 			let type = questionDetails.data.type
 			if (type == 'Choices') {
 				selectedOptions.forEach((option, index) => {
@@ -720,7 +733,12 @@ const addToLocalStorage = () => {
 			return answer != undefined
 		}),
 	}
-	quizData ? quizData.push(questionData) : (quizData = [questionData])
+	// one_lms: one entry per question. A repeat answer replaces the stored one
+	// instead of being added next to it (WI-006607).
+	quizData = (quizData || []).filter(
+		(row) => row.question_name != questionData.question_name
+	)
+	quizData.push(questionData)
 	localStorage.setItem(quiz.data.title, JSON.stringify(quizData))
 }
 
