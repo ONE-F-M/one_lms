@@ -437,6 +437,9 @@ const timer = ref(0)
 let timerInterval = null
 // one_lms: the delayed submit queued by submitQuiz on quizzes without answers.
 let pendingSubmit = null
+// one_lms: bumped on every quiz switch, so a reply that comes back afterwards
+// is ignored even if the learner has already returned to the same quiz.
+let switchCount = 0
 
 const props = defineProps({
 	quizName: {
@@ -494,8 +497,6 @@ const setupTimer = () => {
 }
 
 const startTimer = () => {
-	// one_lms: never run two timers at once.
-	clearInterval(timerInterval)
 	timerInterval = setInterval(() => {
 		timer.value--
 		if (timer.value == 0) {
@@ -658,9 +659,13 @@ watch(
 		// A submit queued in the last half second would read the new quiz.
 		clearTimeout(pendingSubmit)
 		pendingSubmit = null
+		switchCount++
 		resetQuiz()
 		attempts.reset()
 		lockStatus.reset()
+		// Hide the previous quiz (the template renders only with quiz.data)
+		// so its Start button cannot be clicked while the new one loads.
+		quiz.reset()
 		quiz.reload()
 	}
 )
@@ -711,7 +716,7 @@ const checkAnswer = () => {
 	}
 
 	checking.value = true
-	const askedFor = props.quizName
+	const askedIn = switchCount
 	createResource({
 		url: 'lms.lms.doctype.lms_quiz.lms_quiz.check_answer',
 		params: {
@@ -721,11 +726,11 @@ const checkAnswer = () => {
 		},
 		auto: true,
 		onError() {
-			if (props.quizName == askedFor) checking.value = false
+			if (switchCount == askedIn) checking.value = false
 		},
 		onSuccess(data) {
 			// one_lms: the learner opened another quiz before this came back.
-			if (props.quizName != askedFor) return
+			if (switchCount != askedIn) return
 			checking.value = false
 			let type = questionDetails.data.type
 			if (type == 'Choices') {
@@ -798,7 +803,7 @@ const submitQuiz = () => {
 }
 
 const createSubmission = () => {
-	const submittedFor = props.quizName
+	const submittedIn = switchCount
 	quizSubmission.submit(
 		{},
 		{
@@ -806,7 +811,7 @@ const createSubmission = () => {
 				// one_lms: the learner opened another quiz before the submission
 				// came back. The attempt is saved; do not mark the new lesson or
 				// show its summary, which frappe-ui has already put back in data.
-				if (props.quizName != submittedFor) {
+				if (switchCount != submittedIn) {
 					quizSubmission.reset()
 					return
 				}
