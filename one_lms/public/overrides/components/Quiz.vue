@@ -435,6 +435,8 @@ const possibleAnswer = ref(null)
 const checking = ref(false)
 const timer = ref(0)
 let timerInterval = null
+// one_lms: the delayed submit queued by submitQuiz on quizzes without answers.
+let pendingSubmit = null
 
 const props = defineProps({
 	quizName: {
@@ -653,6 +655,9 @@ watch(
 	() => props.quizName,
 	(newName, oldName) => {
 		if (!newName || newName == oldName) return
+		// A submit queued in the last half second would read the new quiz.
+		clearTimeout(pendingSubmit)
+		pendingSubmit = null
 		resetQuiz()
 		attempts.reset()
 		lockStatus.reset()
@@ -783,7 +788,8 @@ const submitQuiz = () => {
 	if (!quiz.data.show_answers) {
 		if (questionDetails.data.type == 'Open Ended') addToLocalStorage()
 		else checkAnswer()
-		setTimeout(() => {
+		pendingSubmit = setTimeout(() => {
+			pendingSubmit = null
 			createSubmission()
 		}, 500)
 		return
