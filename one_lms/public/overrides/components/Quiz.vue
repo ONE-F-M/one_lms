@@ -418,7 +418,7 @@ import {
 	FormControl,
 	toast,
 } from 'frappe-ui'
-import { ref, watch, reactive, inject, computed } from 'vue'
+import { ref, watch, reactive, inject, computed, onBeforeUnmount } from 'vue'
 import { CheckCircle, XCircle, MinusCircle, Lock } from 'lucide-vue-next'
 import { timeAgo } from '@/utils'
 import { useRouter } from 'vue-router'
@@ -459,7 +459,10 @@ const quiz = createResource({
 			name: props.quizName,
 		}
 	},
-	cache: ['quiz', props.quizName],
+	// one_lms: no cache. The key was fixed to the first quizName, so after the
+	// learner switched quizzes the next quiz's data was stored under the first
+	// one's key and shown for a moment when that lesson opened again. auto
+	// already fetches the quiz on every mount, so this costs no extra request.
 	auto: true,
 	transform(data) {
 		data.duration = parseInt(data.duration)
@@ -489,6 +492,8 @@ const setupTimer = () => {
 }
 
 const startTimer = () => {
+	// one_lms: never run two timers at once.
+	clearInterval(timerInterval)
 	timerInterval = setInterval(() => {
 		timer.value--
 		if (timer.value == 0) {
@@ -639,14 +644,26 @@ watch(activeQuestion, (value) => {
 	}
 })
 
+// one_lms: the lesson page keeps this component mounted and only changes
+// quizName when the learner opens another quiz lesson. Upstream just reloaded
+// the quiz, so an attempt in progress stayed on screen under the new quiz's
+// heading, its timer kept running and could submit into the new quiz, and the
+// previous quiz's summary and history stayed visible. Clear all of it first.
 watch(
 	() => props.quizName,
-	(newName) => {
-		if (newName) {
-			quiz.reload()
-		}
+	(newName, oldName) => {
+		if (!newName || newName == oldName) return
+		resetQuiz()
+		attempts.reset()
+		lockStatus.reset()
+		quiz.reload()
 	}
 )
+
+onBeforeUnmount(() => {
+	// one_lms: leaving the lesson mid attempt must not let the timer submit it.
+	clearInterval(timerInterval)
+})
 
 const startQuiz = () => {
 	activeQuestion.value = 1
@@ -689,6 +706,7 @@ const checkAnswer = () => {
 	}
 
 	checking.value = true
+	const askedFor = props.quizName
 	createResource({
 		url: 'lms.lms.doctype.lms_quiz.lms_quiz.check_answer',
 		params: {
@@ -698,9 +716,11 @@ const checkAnswer = () => {
 		},
 		auto: true,
 		onError() {
-			checking.value = false
+			if (props.quizName == askedFor) checking.value = false
 		},
 		onSuccess(data) {
+			// one_lms: the learner opened another quiz before this came back.
+			if (props.quizName != askedFor) return
 			checking.value = false
 			let type = questionDetails.data.type
 			if (type == 'Choices') {
@@ -772,10 +792,18 @@ const submitQuiz = () => {
 }
 
 const createSubmission = () => {
+	const submittedFor = props.quizName
 	quizSubmission.submit(
 		{},
 		{
 			onSuccess(data) {
+				// one_lms: the learner opened another quiz before the submission
+				// came back. The attempt is saved; do not mark the new lesson or
+				// show its summary, which frappe-ui has already put back in data.
+				if (props.quizName != submittedFor) {
+					quizSubmission.reset()
+					return
+				}
 				markLessonProgress()
 				loadAttempts()
 				if (quiz.data.duration) clearInterval(timerInterval)
@@ -806,10 +834,16 @@ const createSubmission = () => {
 }
 
 const resetQuiz = () => {
+	clearInterval(timerInterval)
 	activeQuestion.value = 0
+	currentQuestion.value = ''
+	possibleAnswer.value = null
+	checking.value = false
 	selectedOptions.splice(0, selectedOptions.length, ...[0, 0, 0, 0])
 	showAnswers.length = 0
+	questionDetails.reset()
 	quizSubmission.reset()
+	if (!quiz.data) return
 	populateQuestions()
 	setupTimer()
 }
